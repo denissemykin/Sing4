@@ -1,0 +1,185 @@
+<!doctype html>
+
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sing & Learn — Караоке + Англ/РУ субтитры</title>
+  <style>
+    :root { --bg:#0b1220; --fg:#eaf2ff; --muted:#99a3b3; --accent:#5ee2a0; --accent2:#79a8ff; }
+    *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:linear-gradient(180deg,#0b1220,#121a2e);color:var(--fg)}
+    .wrap{max-width:860px;margin:0 auto;padding:20px}
+    header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    h1{font-size:22px;margin:0}
+    button,select,input[type=range]{border-radius:14px;border:1px solid #2b3653;background:#141d33;color:var(--fg);padding:10px 14px}
+    button.primary{background:#2a8358;border-color:#2a8358}
+    button.warn{background:#863b3b;border-color:#863b3b}
+    .card{border:1px solid #24304d;border-radius:18px;background:#0f1830;padding:16px;margin-top:16px}
+    .grid{display:grid;gap:16px} @media (min-width:800px){.grid{grid-template-columns:2fr 1fr}}
+    .lyrics{font-size:26px;line-height:1.5;text-align:center;min-height:3.2em}
+    .ru{color:var(--muted);font-size:18px;min-height:2.2em}
+    .word{margin:0 6px} .active{color:var(--accent2);text-decoration:underline;text-decoration-style:wavy}
+    .tuner{height:10px;background:#1b2440;border-radius:999px;position:relative;overflow:hidden;margin-top:10px}
+    .tuner::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:#51608a}
+    .needle{position:absolute;top:0;bottom:0;width:6px;background:var(--accent);left:50%;transform:translateX(-3px)}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    small{color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🎤 Sing & Learn (1 файл)</h1>
+      <div class="row">
+        <button id="toggle-ru">RU: вкл</button>
+      </div>
+    </header><div class="card grid">
+  <div>
+    <label>Песня</label><br/>
+    <select id="song"></select>
+    <div class="row" style="margin-top:10px">
+      <button id="play" class="primary">▶️ Play</button>
+      <button id="mic">🎙️ Enable Mic</button>
+    </div>
+    <div style="margin-top:10px">
+      <label>Tempo</label>
+      <input id="tempo" type="range" min="0.6" max="1.4" step="0.05" value="1" />
+    </div>
+    <div style="margin-top:10px">
+      <label>Volume (backing)</label>
+      <input id="vol" type="range" min="0" max="0.6" step="0.01" value="0.25" />
+    </div>
+  </div>
+  <div>
+    <div>Нота: <b id="detNote">—</b> | cents: <span id="cents">—</span></div>
+    <div class="tuner"><div id="needle" class="needle" style="left:50%"></div></div>
+    <div id="hint" style="margin-top:8px"><small>Спойте, чтобы увидеть настройку…</small></div>
+  </div>
+</div>
+
+<div class="card">
+  <div id="lyrics" class="lyrics"></div>
+  <div id="ru" class="ru"></div>
+</div>
+
+<p><small>Подсказка: включите микрофон, нажмите Play и пойте по подсветке. Индикатор покажет выше/ниже ноты.</small></p>
+
+  </div><script>
+// ---------------- Songs ----------------
+const SONGS=[
+  {id:'hello',title:'Hello Song',tempo:80,words:[
+    {t:0.0,en:'Hello',ru:'Привет',note:69},
+    {t:1.2,en:'world',ru:'мир',note:69},
+    {t:2.2,en:'How',ru:'Как',note:71},
+    {t:3.2,en:'are',ru:'у',note:71},
+    {t:4.2,en:'you',ru:'тебя дела?',note:69},
+    {t:5.5,en:'I',ru:'Я',note:69},
+    {t:6.5,en:'am',ru:'в',note:67},
+    {t:7.5,en:'fine',ru:'порядке',note:69},
+  ]},
+  {id:'morning',title:'Good Morning',tempo:78,words:[
+    {t:0.0,en:'Good',ru:'Доброе',note:67},
+    {t:1.1,en:'morning',ru:'утро',note:69},
+    {t:2.3,en:'to',ru:'тебе',note:71},
+    {t:3.7,en:'you',ru:'',note:69},
+    {t:5.0,en:'Good',ru:'Хорошего',note:67},
+    {t:6.1,en:'day',ru:'дня',note:69},
+  ]},
+  {id:'thanks',title:'Thank You',tempo:76,words:[
+    {t:0.0,en:'Thank',ru:'Спасибо',note:69},
+    {t:1.2,en:'you',ru:'тебе',note:69},
+    {t:2.5,en:'so',ru:'большое',note:67},
+    {t:4.0,en:'much',ru:'',note:67},
+    {t:5.2,en:"You're",ru:'Пожалуйста,',note:69},
+    {t:6.6,en:'welcome',ru:'не за что',note:71},
+  ]},
+];
+
+// ---------------- Audio utils ----------------
+const NOTE_NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const noteFreq=n=>440*Math.pow(2,(n-69)/12);
+const cents=(f,t)=>Math.floor(1200*Math.log(f/t)/Math.log(2));
+const midiFromFreq=f=>Math.round(12*Math.log(f/440)/Math.log(2)+69);
+
+function autoCorrelate(buf, sr){
+  const SIZE=buf.length; let rms=0; for(let i=0;i<SIZE;i++)rms+=buf[i]*buf[i];
+  rms=Math.sqrt(rms/SIZE); if(rms<0.01) return -1;
+  let r1=0,r2=SIZE-1,th=0.2; for(let i=0;i<SIZE/2;i++){ if(Math.abs(buf[i])<th){ r1=i; break; }}
+  for(let i=1;i<SIZE/2;i++){ if(Math.abs(buf[SIZE-i])<th){ r2=SIZE-i; break; }}
+  buf=buf.slice(r1,r2); const n=buf.length; const c=new Array(n).fill(0);
+  for(let i=0;i<n;i++){ for(let j=0;j<n-i;j++) c[i]+=buf[j]*buf[j+i]; }
+  let d=0; while(c[d]>c[d+1]) d++; let max=-1,pos=-1; for(let i=d;i<n;i++){ if(c[i]>max){max=c[i];pos=i;}}
+  let T0=pos; const x1=c[T0-1]||0,x2=c[T0]||0,x3=c[T0+1]||0; const a=(x1+x3-2*x2)/2,b=(x3-x1)/2; if(a) T0=T0-b/(2*a);
+  return sr/T0;
+}
+
+// ---------------- State ----------------
+let AC, analyser, micStream, osc, gain;
+let playing=false, mic=false; let startTime=null; let tempo=1.0; let volume=0.25; let currentSong=SONGS[0];
+
+// ---------------- UI refs ----------------
+const elSong=document.getElementById('song');
+const elPlay=document.getElementById('play');
+const elMic=document.getElementById('mic');
+const elTempo=document.getElementById('tempo');
+const elVol=document.getElementById('vol');
+const elLyrics=document.getElementById('lyrics');
+const elRU=document.getElementById('ru');
+const elDet=document.getElementById('detNote');
+const elCents=document.getElementById('cents');
+const elNeedle=document.getElementById('needle');
+const elHint=document.getElementById('hint');
+const elToggleRU=document.getElementById('toggle-ru');
+let showRU=true;
+
+// fill songs
+SONGS.forEach(s=>{ const o=document.createElement('option'); o.value=s.id; o.textContent=s.title; elSong.appendChild(o); });
+
+function renderLyrics(idx){
+  elLyrics.innerHTML=currentSong.words.map((w,i)=>`<span class="word ${i===idx?'active':''}">${w.en}</span>`).join(' ');
+  elRU.style.display=showRU?'block':'none';
+  elRU.innerHTML=currentSong.words.map((w,i)=>`<span class="word ${i===idx?'active':''}">${w.ru||''}</span>`).join(' ');
+}
+renderLyrics(-1);
+
+function ensureAudio(){ if(!AC){ AC=new (window.AudioContext||window.webkitAudioContext)(); } }
+
+elToggleRU.onclick=()=>{ showRU=!showRU; elToggleRU.textContent=showRU?'RU: вкл':'RU: выкл'; renderLyrics(-1); };
+
+elSong.onchange=e=>{ currentSong=SONGS.find(s=>s.id===e.target.value); renderLyrics(-1); };
+
+elTempo.oninput=e=>{ tempo=parseFloat(e.target.value); if(playing){ stopPlayback(); startPlayback(); } };
+
+elVol.oninput=e=>{ volume=parseFloat(e.target.value); if(gain) gain.gain.value=volume; };
+
+elPlay.onclick=()=> playing? stopPlayback(): startPlayback();
+
+async function startMic(){ ensureAudio(); if(mic){ stopMic(); return; }
+  try{ const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    micStream=stream; const src=AC.createMediaStreamSource(stream); analyser=AC.createAnalyser(); analyser.fftSize=2048; src.connect(analyser);
+    mic=true; elMic.textContent='🔇 Disable Mic'; detectLoop(); }
+  catch(e){ alert('Нет доступа к микрофону'); }
+}
+function stopMic(){ if(micStream){ micStream.getTracks().forEach(t=>t.stop()); } mic=false; analyser=null; elMic.textContent='🎙️ Enable Mic'; elDet.textContent='—'; elCents.textContent='—'; elNeedle.style.left='50%'; elHint.innerHTML='<small>Спойте, чтобы увидеть настройку…</small>'; }
+elMic.onclick=startMic;
+
+function startPlayback(){ ensureAudio(); const ctx=AC; osc=ctx.createOscillator(); gain=ctx.createGain(); gain.gain.value=volume; osc.type='sine'; osc.connect(gain); gain.connect(ctx.destination);
+  const start=ctx.currentTime+0.1; startTime=start; const end = start + (currentSong.words[currentSong.words.length-1].t+2)*tempo;
+  currentSong.words.forEach(w=>{ const when=start+w.t*tempo; osc.frequency.setValueAtTime(noteFreq(w.note),when); gain.gain.setValueAtTime(volume*0.001, when-0.01); gain.gain.linearRampToValueAtTime(volume, when+0.05); });
+  osc.start(start); osc.stop(end); playing=true; elPlay.textContent='⏹ Stop';
+  const loop=()=>{ const t=(ctx.currentTime-startTime)/tempo; let idx=-1; for(let i=0;i<currentSong.words.length;i++){ const w=currentSong.words[i]; const next=currentSong.words[i+1]?.t ?? (currentSong.words[currentSong.words.length-1].t+2); if(t>=w.t && t<next){ idx=i; break; } }
+    renderLyrics(idx); if(ctx.currentTime<end && playing) requestAnimationFrame(loop); else { playing=false; elPlay.textContent='▶️ Play'; renderLyrics(-1);} };
+  requestAnimationFrame(loop);
+}
+function stopPlayback(){ try{ osc&&osc.stop(); }catch{} playing=false; elPlay.textContent='▶️ Play'; }
+
+function detectLoop(){ if(!analyser||!AC) return; const buf=new Float32Array(analyser.fftSize);
+  const tick=()=>{ if(!analyser) return; analyser.getFloatTimeDomainData(buf); const f=autoCorrelate(buf,AC.sampleRate);
+    if(f>0 && f<1200){ const midi=midiFromFreq(f); elDet.textContent=NOTE_NAMES[midi%12]; const target=(function(){ if(!startTime) return noteFreq(midi); const t=(AC.currentTime-startTime)/tempo; for(let i=0;i<currentSong.words.length;i++){ const w=currentSong.words[i]; const next=currentSong.words[i+1]?.t ?? (currentSong.words[currentSong.words.length-1].t+2); if(t>=w.t && t<next) return noteFreq(w.note); } return noteFreq(midi); })();
+      const c=cents(f,target); elCents.textContent=c; const x=Math.max(-100,Math.min(100,c)); elNeedle.style.left=(50+x/2)+'%'; elNeedle.style.background=Math.abs(c)<15?'#5ee2a0':(c>0?'#ffb15e':'#7db3ff'); elHint.textContent = Math.abs(c)<15? 'Точно в ноту' : (c>0?'Слишком высоко ↓':'Слишком низко ↑');
+    } else { elDet.textContent='—'; elCents.textContent='—'; elNeedle.style.left='50%'; elHint.innerHTML='<small>Спойте, чтобы увидеть настройку…</small>'; }
+    requestAnimationFrame(tick);
+  }; tick();
+}
+</script></body>
+</html>
